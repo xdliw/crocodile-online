@@ -13,6 +13,7 @@ $sets = [
     ['file' => 'ru_animals.txt', 'name' => 'Животные (русский)', 'lang' => 'ru'],
     ['file' => 'ru_medium.txt',  'name' => 'Посложнее (русский)', 'lang' => 'ru'],
     ['file' => 'ru_hard.txt',    'name' => 'Очень сложные (русский)', 'lang' => 'ru'],
+    ['file' => 'ru_university_web.txt',   'name' => 'Университет и веб (русский)',  'lang' => 'ru'],
     ['file' => 'en_basic.txt',   'name' => 'Basic (English)',    'lang' => 'en'],
 ];
 
