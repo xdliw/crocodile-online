@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Крокодил-онлайн</title>
+  <meta name="description" content="Рисуй слово — друзья угадывают. Комнаты, чат и общий холст в реальном времени.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap&subset=cyrillic" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" v-cloak>
+
+  <header class="top">
+    <a class="brand" href="#" @click.prevent="go('home')">Крокодил<small>онлайн</small></a>
+    <nav v-if="token" class="mainnav" aria-label="Основное меню">
+      <button class="nav-btn" :class="{on: view==='home' || view==='room'}" @click="go('home')">Играть</button>
+      <button class="nav-btn" :class="{on: view==='decks'}" @click="go('decks')">Слова</button>
+      <button class="nav-btn" :class="{on: view==='profile'}" @click="go('profile')">{{ user.name }}</button>
+      <button class="nav-btn" v-if="isAdmin" :class="{on: view==='admin'}" @click="go('admin')">Админка</button>
+      <button class="nav-btn quiet" @click="logout()">Выйти</button>
+    </nav>
+  </header>
+  <div class="teeth" aria-hidden="true"></div>
+  <p class="banner" v-if="token && !wsReady" role="status">Нет связи с сервером. Переподключаемся…</p>
+
+  <main>
+
+    <!-- ===== вход ===== -->
+    <section v-if="!token" class="welcome">
+      <div class="card">
+        <h1>Рисуйте слово — пусть угадают</h1>
+        <p class="lead" v-if="pendingRoom">Вас пригласили в комнату <b>{{ pendingRoom }}</b>. Выберите, как войти.</p>
+        <p class="lead" v-else>Один рисует, остальные угадывают в чате. Чем быстрее ответ, тем больше очков.</p>
+
+        <div class="tabs-row" role="tablist">
+          <button role="tab" :aria-selected="authTab==='guest'" :class="{on: authTab==='guest'}" @click="authTab='guest'">Играть гостем</button>
+          <button role="tab" :aria-selected="authTab==='login'" :class="{on: authTab==='login'}" @click="authTab='login'">Войти</button>
+          <button role="tab" :aria-selected="authTab==='register'" :class="{on: authTab==='register'}" @click="authTab='register'">Регистрация</button>
+        </div>
+
+        <form v-if="authTab==='guest'" @submit.prevent="guestLogin">
+          <label for="g-name">Ваше имя в игре</label>
+          <input id="g-name" class="input" v-model.trim="f.guest" maxlength="20" required minlength="2" autocomplete="nickname">
+          <button class="btn primary wide">Войти в игру</button>
+          <p class="hint">Без регистрации статистика не сохраняется.</p>
+        </form>
+
+        <form v-if="authTab==='login'" @submit.prevent="login">
+          <label for="l-user">Логин</label>
+          <input id="l-user" class="input" v-model.trim="f.login" required autocomplete="username">
+          <label for="l-pass">Пароль</label>
+          <input id="l-pass" type="password" class="input" v-model="f.pass" required autocomplete="current-password">
+          <button class="btn primary wide">Войти</button>
+        </form>
+
+        <form v-if="authTab==='register'" @submit.prevent="register">
+          <label for="r-user">Логин</label>
+          <input id="r-user" class="input" v-model.trim="f.regLogin" required pattern="[A-Za-z0-9_]{3,20}" title="3–20 символов: латиница, цифры, _" autocomplete="username">
+          <label for="r-name">Имя в игре</label>
+          <input id="r-name" class="input" v-model.trim="f.regName" maxlength="20" placeholder="Как вас показывать другим" autocomplete="nickname">
+          <label for="r-pass">Пароль (от 6 символов)</label>
+          <input id="r-pass" type="password" class="input" v-model="f.regPass" required minlength="6" autocomplete="new-password">
+          <button class="btn primary wide">Создать аккаунт</button>
+          <p class="hint">Профиль хранит статистику игр и ваши наборы слов.</p>
+        </form>
+      </div>
+    </section>
+
+    <!-- ===== главная ===== -->
+    <section v-else-if="view==='home'" class="home">
+      <div class="card span-all resume" v-if="room">
+        <div>Вы в комнате <b>{{ room.code }}</b></div>
+        <div class="row">
+          <button class="btn primary" @click="view='room'">Вернуться</button>
+          <button class="btn" @click="leaveRoom">Выйти из комнаты</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Быстрая игра</h2>
+        <p>Мы подберём открытую комнату или создадим новую.</p>
+        <button class="btn primary wide" :disabled="!wsReady" @click="send('quick_play')">Играть сейчас</button>
+      </div>
+
+      <div class="card">
+        <h2>Своя комната</h2>
+        <div class="seg">
+          <label><input type="radio" :value="false" v-model="createPublic"> Приватная — по коду</label>
+          <label><input type="radio" :value="true" v-model="createPublic"> Открытая — в списке</label>
+        </div>
+        <button class="btn sun wide" :disabled="!wsReady" @click="send('create_room',{public:createPublic})">Создать комнату</button>
+      </div>
+
+      <div class="card">
+        <h2>Войти по коду</h2>
+        <form class="row" @submit.prevent="joinByCode">
+          <input class="input code" v-model.trim="joinCode" maxlength="8" placeholder="Например, K7M2P" aria-label="Код комнаты" required>
+          <button class="btn primary" :disabled="!wsReady">Войти</button>
+        </form>
+      </div>
+
+      <div class="card span-all">
+        <div class="row between">
+          <h2>Открытые комнаты</h2>
+          <button class="btn" @click="send('list_rooms')">Обновить</button>
+        </div>
+        <p class="hint" v-if="!rooms.length">Сейчас нет открытых комнат. Создайте свою или нажмите «Играть сейчас».</p>
+        <ul class="roomlist" v-else>
+          <li v-for="r in rooms" :key="r.code">
+            <div><b>{{ r.code }}</b> <span class="muted">{{ r.deck }}</span></div>
+            <div class="muted">{{ r.players }}/{{ r.max }} игроков · {{ r.rounds }} р. · {{ r.time }} с · {{ r.state==='lobby' ? 'ждут старта' : 'идёт игра' }}</div>
+            <button class="btn primary" @click="send('join_room',{code:r.code})">Войти</button>
+          </li>
+        </ul>
+      </div>
+
+      <p class="hint span-all" v-if="user.guest">Вы играете гостем. <a href="#" @click.prevent="logout()">Зарегистрируйтесь</a>, чтобы копить статистику и создавать свои наборы слов.</p>
+    </section>
+
+    <!-- ===== комната ===== -->
+    <section v-else-if="view==='room' && room" class="game" :class="'st-' + room.state">
+
+      <aside class="side players card" :class="{off: tab!=='players'}" aria-label="Игроки">
+        <h2>Игроки <span class="muted">{{ room.players.length }}/{{ room.settings.max }}</span></h2>
+        <ul class="plist">
+          <li v-for="p in sortedPlayers" :key="p.id" :class="{me: p.id===room.me, off: !p.connected}">
+            <span class="pname" :title="p.name">{{ p.name }}</span>
+            <span v-if="p.drawer" title="Рисует">✏️</span>
+            <span v-if="p.guessed && !p.drawer" title="Угадал">✅</span>
+            <span v-if="p.owner" title="Владелец комнаты">👑</span>
+            <span class="gain" v-if="p.gain>0 && (room.state==='turnEnd' || p.guessed || p.drawer)">+{{ p.gain }}</span>
+            <span class="score">{{ p.score }}</span>
+            <details class="kick" v-if="isOwner && p.id!==room.me">
+              <summary aria-label="Действия с игроком">⋯</summary>
+              <div class="menu">
+                <button class="btn" @click="kick(p,false)">Исключить</button>
+                <button class="btn" @click="kick(p,true)">Забанить</button>
+              </div>
+            </details>
+          </li>
+        </ul>
+        <button class="btn wide" @click="leaveRoom">Выйти из комнаты</button>
+      </aside>
+
+      <section class="stage">
+
+        <!-- лобби и финал -->
+        <div class="card lobbybox" v-if="!inGame">
+          <template v-if="room.state==='finished'">
+            <h2>Игра окончена</h2>
+            <ol class="podium">
+              <li v-for="p in sortedPlayers" :key="p.id" :class="{win: p.score===sortedPlayers[0].score && p.score>0}">
+                <span>{{ p.name }}</span><b>{{ p.score }}</b>
+              </li>
+            </ol>
+          </template>
+          <h2 v-else>Комната {{ room.code }}</h2>
+
+          <div class="invite">
+            <label for="inv">Ссылка-приглашение</label>
+            <div class="row">
+              <input id="inv" class="input" readonly :value="inviteLink" @focus="$event.target.select()">
+              <button class="btn" @click="copyInvite">Скопировать</button>
+            </div>
+            <p class="hint">Или назовите код: <b class="bigcode">{{ room.code }}</b></p>
+          </div>
+
+          <fieldset class="settings" :disabled="!isOwner">
+            <legend>Настройки {{ isOwner ? '' : '(меняет владелец)' }}</legend>
+            <label>Раундов
+              <select class="input" v-model.number="draft.rounds" @change="sendSettings">
+                <option v-for="n in 10" :key="n" :value="n">{{ n }}</option>
+              </select>
+            </label>
+            <label>Время на рисунок, секунд (10–900)
+              <input class="input" type="number" min="10" max="900" step="5" v-model.number="draft.time" @change="sendSettings">
+            </label>
+            <label>Максимум игроков (2–15)
+              <input class="input" type="number" min="2" max="15" v-model.number="draft.max" @change="sendSettings">
+            </label>
+            <label>Открывающихся букв (0–5, не больше половины слова)
+              <select class="input" v-model.number="draft.hints" @change="sendSettings">
+                <option v-for="n in 6" :key="n" :value="n-1">{{ n-1 }}</option>
+              </select>
+            </label>
+            <label>Набор слов
+              <select class="input" v-model.number="draft.setId" @change="sendSettings">
+                <option v-for="d in decks" :key="d.id" :value="d.id">{{ d.name }} ({{ d.lang }}, {{ d.count }})</option>
+              </select>
+            </label>
+            <label class="check"><input type="checkbox" v-model="draft.public" @change="sendSettings"> Открытая комната (видна в списке)</label>
+          </fieldset>
+
+          <button v-if="isOwner" class="btn primary wide" :disabled="connectedCount<2" @click="send('start')">
+            {{ room.state==='finished' ? 'Сыграть ещё раз' : 'Начать игру' }}
+          </button>
+          <p class="hint" v-if="isOwner && connectedCount<2">Для старта нужно минимум 2 игрока.</p>
+          <p class="hint" v-if="!isOwner">Ждём, пока владелец начнёт игру.</p>
+        </div>
+
+        <!-- игра -->
+        <div class="board" v-show="inGame">
+          <div class="status">
+            <div class="round">Раунд {{ room.round }} из {{ room.settings.rounds }}</div>
+            <div class="clock" role="timer" aria-live="off">{{ fmt(left) }}</div>
+            <div class="tiles" v-if="room.state!=='choosing'" :aria-label="'Слово из ' + tiles.length + ' символов'">
+              <span v-for="(ch,i) in tiles" :key="i" class="tile" :class="{gap: ch===' ', blank: ch==='_'}">{{ ch==='_' ? '' : ch }}</span>
+            </div>
+            <div class="tiles muted" v-else>Выбор слова…</div>
+          </div>
+          <div class="timebar"><i :style="{width: pct + '%'}"></i></div>
+
+          <div class="canvaswrap" :class="{mine: isDrawer && room.state==='drawing'}">
+            <canvas ref="cv" width="800" height="600"
+              @pointerdown.prevent="penDown" @pointermove="penMove" @pointerup="penUp" @pointercancel="penUp"></canvas>
+
+            <div class="overlay" v-if="room.state==='choosing'">
+              <template v-if="isDrawer">
+                <p class="big">Выберите слово для рисунка</p>
+                <div class="row wrap">
+                  <button v-for="(w,i) in (choose ? choose.options : [])" :key="i" class="btn sun" @click="pick(i)">{{ w }}</button>
+                </div>
+                <p class="hint light">Если не выбрать, слово выберется само.</p>
+              </template>
+              <p class="big" v-else>{{ drawerName }} выбирает слово…</p>
+            </div>
+
+            <div class="overlay" v-if="room.state==='turnEnd'">
+              <p class="big" v-if="room.word">Слово: <b>{{ room.word }}</b></p>
+              <p class="big" v-else>Ход пропущен</p>
+              <ul class="gains">
+                <li v-for="p in gainers" :key="p.id">{{ p.name }} <b>+{{ p.gain }}</b></li>
+              </ul>
+              <p class="hint light" v-if="!gainers.length">Никто не угадал.</p>
+            </div>
+          </div>
+
+          <div class="tools" v-if="isDrawer && room.state==='drawing'" aria-label="Инструменты рисования">
+            <button v-for="c in colors" :key="c" class="sw" :class="{on: !eraser && tool.color===c}" :style="{background:c}" :aria-label="'Цвет ' + c" @click="tool.color=c; eraser=false"></button>
+            <span class="sep"></span>
+            <button v-for="s in sizes" :key="s" class="sz" :class="{on: tool.size===s}" :aria-label="'Толщина ' + s" @click="tool.size=s"><i :style="{width: Math.max(6,s*0.8)+'px', height: Math.max(6,s*0.8)+'px'}"></i></button>
+            <button class="btn" :class="{on: eraser}" @click="eraser=!eraser">Ластик</button>
+            <button class="btn" @click="clearBoard">Очистить</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side chat card" :class="{off: tab!=='chat'}" aria-label="Чат">
+        <h2>Чат</h2>
+        <ol class="log" ref="log">
+          <li v-for="(m,i) in chat" :key="i" :class="m.kind"><b v-if="m.name">{{ m.name }}:</b> {{ m.text }}</li>
+        </ol>
+        <form class="row chatform" @submit.prevent="sendChat">
+          <input class="input" v-model="chatText" maxlength="100" :disabled="!canChat" :placeholder="canChat ? (room.state==='drawing' ? 'Ваш вариант слова' : 'Сообщение') : 'Вы рисуете — чат закрыт'" aria-label="Сообщение в чат" autocomplete="off">
+          <button class="btn primary" :disabled="!canChat">Отправить</button>
+        </form>
+      </aside>
+
+      <nav class="tabs" aria-label="Панели">
+        <button :class="{on: tab==='chat'}" @click="tab='chat'">Чат</button>
+        <button :class="{on: tab==='players'}" @click="tab='players'">Игроки</button>
+      </nav>
+    </section>
+
+    <!-- ===== профиль ===== -->
+    <section v-else-if="view==='profile'" class="page">
+      <div class="card" v-if="user.guest">
+        <h1>{{ user.name }}</h1>
+        <p>Вы вошли как гость. Зарегистрируйтесь, чтобы сохранять статистику.</p>
+        <button class="btn primary" @click="logout()">Зарегистрироваться</button>
+      </div>
+      <template v-else-if="profile">
+        <div class="card">
+          <h1>{{ user.name }}</h1>
+          <p class="muted">@{{ profile.stats.username }} · {{ profile.stats.role==='admin' ? 'администратор' : 'игрок' }}</p>
+          <div class="stats">
+            <div><b>{{ profile.stats.games_played }}</b><span>игр сыграно</span></div>
+            <div><b>{{ profile.stats.games_won }}</b><span>побед</span></div>
+            <div><b>{{ profile.stats.total_score }}</b><span>очков всего</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Последние игры</h2>
+          <p class="hint" v-if="!profile.recent.length">Пока нет сыгранных игр. Сыграйте партию — результат появится здесь.</p>
+          <div class="scroll-x" v-else>
+            <table>
+              <thead><tr><th>Дата</th><th>Комната</th><th>Место</th><th>Очки</th></tr></thead>
+              <tbody><tr v-for="g in profile.recent" :key="g.played_at + g.room_code"><td>{{ g.played_at }}</td><td>{{ g.room_code }}</td><td>{{ g.place }} из {{ g.players }}</td><td>{{ g.score }}</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </template>
+    </section>
+
+    <!-- ===== наборы слов ===== -->
+    <section v-else-if="view==='decks'" class="page">
+      <div class="card">
+        <div class="row between">
+          <h1>Наборы слов</h1>
+          <button class="btn primary" v-if="isRegistered" @click="newDeck">Новый набор</button>
+        </div>
+        <p class="hint" v-if="!isRegistered">Гости могут играть со стандартными наборами. Чтобы создавать свои, зарегистрируйтесь.</p>
+        <ul class="decklist">
+          <li v-for="d in decks" :key="d.id">
+            <div><b>{{ d.name }}</b> <span class="muted">{{ d.lang }} · {{ d.count }} слов · {{ d.system ? 'стандартный' : (d.mine ? 'мой' : 'чужой') }}{{ d.public && !d.system ? ' · открытый' : '' }}</span></div>
+            <div class="row" v-if="d.canEdit">
+              <button class="btn" @click="editDeck(d.id)">Изменить</button>
+              <button class="btn danger" @click="removeDeck(d)">Удалить</button>
+            </div>
+          </li>
+        </ul>
+      </div>
+      <form class="card" v-if="deckEdit" @submit.prevent="saveDeck">
+        <h2>{{ deckEdit.id ? 'Редактирование набора' : 'Новый набор' }}</h2>
+        <label>Название <input class="input" v-model.trim="deckEdit.name" maxlength="40" required></label>
+        <label>Язык слов
+          <select class="input" v-model="deckEdit.lang"><option value="ru">Русский</option><option value="en">English</option></select>
+        </label>
+        <label>Слова — по одному в строке (минимум 5)
+          <textarea class="input" rows="10" v-model="deckEdit.text" required></textarea>
+        </label>
+        <label class="check"><input type="checkbox" v-model="deckEdit.public"> Открытый набор (его смогут выбрать другие игроки)</label>
+        <label class="check" v-if="isAdmin && !deckEdit.id"><input type="checkbox" v-model="deckEdit.system"> Стандартный набор платформы</label>
+        <div class="row">
+          <button class="btn primary">Сохранить</button>
+          <button type="button" class="btn" @click="deckEdit=null">Отмена</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ===== админка ===== -->
+    <section v-else-if="view==='admin' && isAdmin" class="page">
+      <div class="card">
+        <h1>Пользователи</h1>
+        <form class="row" @submit.prevent="loadUsers">
+          <input class="input" v-model.trim="adminQ" placeholder="Поиск по логину или имени" aria-label="Поиск пользователей">
+          <button class="btn">Найти</button>
+        </form>
+        <div class="scroll-x">
+          <table>
+            <thead><tr><th>Логин</th><th>Имя</th><th>Роль</th><th>Игр</th><th>Статус</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="u in adminUsers" :key="u.id">
+                <td>{{ u.username }}</td><td>{{ u.display_name }}</td><td>{{ u.role }}</td><td>{{ u.games_played }}</td>
+                <td>{{ u.is_banned==1 ? 'заблокирован' : 'активен' }}</td>
+                <td><button class="btn" v-if="'u'+u.id!==user.id" @click="toggleBan(u)">{{ u.is_banned==1 ? 'Разблокировать' : 'Заблокировать' }}</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="hint">Блокировка действует при следующем входе пользователя. Наборы слов и категории — на вкладке «Слова».</p>
+      </div>
+    </section>
+
+  </main>
+
+  <div class="toast" role="status" v-if="toastText">{{ toastText }}</div>
+</div>
+
+<script src="js/vendor/vue.global.prod.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

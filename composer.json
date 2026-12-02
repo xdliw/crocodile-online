@@ -1,0 +1,7 @@
+{
+  "name": "xdliw/crocodile-online",
+  "description": "Крокодил-онлайн: рисовалка-угадайка на PHP + WebSocket",
+  "license": "MIT",
+  "require": { "php": ">=8.0", "workerman/workerman": "^4.1" },
+  "autoload": { "psr-4": { "Croc\\": "src/" } }
+}

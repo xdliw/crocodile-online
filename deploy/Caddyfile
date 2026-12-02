@@ -1,0 +1,13 @@
+draww.duckdns.org {
+	encode gzip
+
+	# игра в реальном времени (WebSocket)
+	handle /ws {
+		reverse_proxy 127.0.0.1:8081
+	}
+
+	# сайт и API
+	handle {
+		reverse_proxy 127.0.0.1:8080
+	}
+}

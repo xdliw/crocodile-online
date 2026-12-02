@@ -1,0 +1,17 @@
+[Unit]
+Description=Crocodile Online (HTTP + WebSocket, Workerman)
+After=network.target mariadb.service mysql.service redis-server.service
+
+[Service]
+Type=simple
+User=croc
+Group=croc
+WorkingDirectory=/opt/crocodile-online
+ExecStart=/usr/bin/php server.php start
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65535
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
